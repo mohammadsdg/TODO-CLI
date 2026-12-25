@@ -191,7 +191,8 @@ try {
     if (mobile)
       await page.getByRole("button", { name: "Add task", exact: true }).click();
     await input.fill("Fresh task");
-    await page.locator(".quickAdd button[type=submit]").click();
+    if (mobile) await input.press("Enter");
+    else await page.locator(".quickAdd button[type=submit]").click();
     await waitFor(async () => (await titles()).includes("Fresh task"));
     assert.equal(
       await input.evaluate((el) => el === document.activeElement),
@@ -329,7 +330,7 @@ try {
     assert.deepEqual(await titles(), ["Fresh task"]);
     await page.getByRole("searchbox").fill("");
     await page
-      .getByRole("button", { name: "Close search", exact: true })
+      .getByRole("button", { name: mobile ? "Search tasks" : "Close search", exact: true })
       .click();
     assert.equal(await page.getByRole("searchbox").count(), 0);
     if (mobile)
@@ -339,9 +340,8 @@ try {
       .getByRole("button", { name: /^Work/ });
     if (mobile) {
       await workLink.scrollIntoViewIfNeeded();
-      const box = await workLink.boundingBox();
-      await touch(page, [{ x: box.x + 70, y: box.y + box.height / 2 }], 650);
-    } else await workLink.click({ button: "right" });
+    }
+    await workLink.click({ button: "right" });
     await page
       .getByRole("menuitem", { name: "Rename list", exact: true })
       .click();
@@ -352,7 +352,7 @@ try {
         getState().lists.find((list) => list.id === "work").name === "Projects",
     );
     if (mobile)
-      await page.getByRole("button", { name: "Back to tasks" }).click();
+      await page.getByRole("button", { name: "Close navigation" }).click({ position: { x: 380, y: 420 } });
     await heading(page, "Projects");
     await page
       .locator(".taskRow")
@@ -369,6 +369,18 @@ try {
       async () => (await page.locator(".detailPane").count()) === 0,
     );
     await heading(page, "Projects");
+    if (mobile) {
+      const row = page.locator(".taskRow").filter({ hasText: "Priority task" });
+      const box = await row.boundingBox();
+      const start = { x: box.x + box.width * 0.65, y: box.y + box.height / 2 };
+      await touch(page, [start, ...Array.from({ length: 10 }, (_, index) => ({
+        x: start.x - (index + 1) * 12,
+        y: start.y,
+      }))]);
+      await page.getByText("Delete this task?", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await row.waitFor();
+    }
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,

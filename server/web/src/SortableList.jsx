@@ -55,8 +55,18 @@ export default function SortableList({
   function finish(event) {
     setActiveId(null);
     onDragChange?.(false);
-    if (event.over && event.active.id !== event.over.id)
-      onReorder(event.active.id, event.over.id);
+    let targetId = event.over?.id;
+    if (targetId === event.active.id) {
+      const height = event.active.rect.current.initial?.height || 0;
+      const distance = event.delta?.y || 0;
+      if (height && Math.abs(distance) >= height * 0.6) {
+        const index = items.findIndex((item) => item.id === event.active.id);
+        const shift = Math.sign(distance) * Math.max(1, Math.round(Math.abs(distance) / height));
+        targetId = items[Math.max(0, Math.min(items.length - 1, index + shift))]?.id;
+      }
+    }
+    if (targetId && event.active.id !== targetId)
+      onReorder(event.active.id, targetId);
   }
   const active = items.find((item) => item.id === activeId);
   return (

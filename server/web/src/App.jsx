@@ -247,13 +247,6 @@ function Sidebar({
           <IconButton size="small" onClick={onLogout} aria-label="Log out">
             <Logout fontSize="small" />
           </IconButton>
-          <IconButton
-            className="closeNavigation"
-            aria-label="Back to tasks"
-            onClick={closeMobile}
-          >
-            <Close />
-          </IconButton>
         </div>
         <nav aria-label="Task views">
           {views.map(({ id, label, icon: Icon }) => (
@@ -314,9 +307,44 @@ function TaskRow({
   onOpen,
   onToggleDone,
   onToggleImportant,
+  onRequestDelete,
   onContextMenu,
   drag,
 }) {
+  const [swipeX, setSwipeX] = useState(0);
+  const swipe = useRef(null);
+  const swipeDistance = useRef(0);
+  const suppressClick = useRef(false);
+  function startSwipe(event) {
+    if (innerWidth > 800 || event.touches.length !== 1 || drag?.isDragging || event.target.closest("button, input, textarea")) return;
+    swipe.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    swipeDistance.current = 0;
+  }
+  function moveSwipe(event) {
+    if (!swipe.current || event.touches.length !== 1) return;
+    const dx = event.touches[0].clientX - swipe.current.x;
+    const dy = event.touches[0].clientY - swipe.current.y;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
+      swipe.current = null;
+      swipeDistance.current = 0;
+      setSwipeX(0);
+      return;
+    }
+    if (dx < -8 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      if (event.cancelable) event.preventDefault();
+      swipeDistance.current = Math.max(-104, dx);
+      setSwipeX(swipeDistance.current);
+    }
+  }
+  function endSwipe() {
+    if (swipeDistance.current < -72) {
+      suppressClick.current = true;
+      onRequestDelete(task.id);
+    }
+    swipe.current = null;
+    swipeDistance.current = 0;
+    setSwipeX(0);
+  }
   const press = useLongPress(
     (event) => onContextMenu(event, task),
     drag?.isDragging,
@@ -327,12 +355,28 @@ function TaskRow({
       ? "Yesterday"
       : "Missed My Day";
   return (
-    <article
+    <div
       ref={drag?.ref}
       style={drag?.style}
+      className={`taskSwipeShell ${swipeX ? "revealing" : ""}`}
+    >
+      <div className="swipeDeleteCue" aria-hidden="true"><DeleteOutline /><span>Delete</span></div>
+      <article
       {...press}
-      className={`taskRow ${task.done ? "completed" : ""} ${drag?.isDragging ? "dragging" : ""}`}
-      onClick={() => onOpen(task.id)}
+      className={`taskRow ${task.done ? "completed" : ""} ${drag?.isDragging ? "dragging" : ""} ${swipeX ? "swiping" : ""}`}
+      style={{ "--swipe-x": `${swipeX}px` }}
+      onTouchStart={startSwipe}
+      onTouchMove={moveSwipe}
+      onTouchEnd={endSwipe}
+      onTouchCancel={() => { swipe.current = null; swipeDistance.current = 0; setSwipeX(0); }}
+      onClick={(event) => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          event.stopPropagation();
+          return;
+        }
+        onOpen(task.id);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         onContextMenu(event, task);
@@ -373,7 +417,7 @@ function TaskRow({
           }
         }}
       >
-        <span className="taskTitle">{task.title}</span>
+        <span className="taskTitle" dir="auto">{task.title}</span>
         <span className="taskMeta">
           {task.dueDate && (
             <i className="dueBadge">
@@ -416,7 +460,8 @@ function TaskRow({
           {task.important ? <Star /> : <StarBorder />}
         </IconButton>
       </Tooltip>
-    </article>
+      </article>
+    </div>
   );
 }
 
@@ -737,6 +782,7 @@ function StepRow({ step, onPatch, onDelete, drag }) {
       />
       <input
         className={`stepTitle ${step.done ? "done" : ""}`}
+        dir="auto"
         aria-label="Step title"
         value={title}
         maxLength={500}
@@ -760,7 +806,7 @@ function StepRow({ step, onPatch, onDelete, drag }) {
         aria-label={`Delete ${step.title}`}
         onClick={() => onDelete(step.id)}
       >
-        <Close fontSize="small" />
+        <DeleteOutline fontSize="small" />
       </IconButton>
     </div>
   );
@@ -785,6 +831,16 @@ function DetailPane({
   const [note, setNote] = useState(task?.note || "");
   useEffect(() => setTitle(task?.title || ""), [task?.id, task?.title]);
   useEffect(() => setNote(task?.note || ""), [task?.id, task?.note]);
+  useEffect(() => {
+    if (!task || !title.trim() || title.trim() === task.title) return;
+    const timer = setTimeout(() => onPatch(task.id, { title: title.trim() }), 650);
+    return () => clearTimeout(timer);
+  }, [task?.id, task?.title, title]);
+  useEffect(() => {
+    if (!task || note === task.note) return;
+    const timer = setTimeout(() => onPatch(task.id, { note }), 650);
+    return () => clearTimeout(timer);
+  }, [task?.id, task?.note, note]);
   if (!task) return null;
   const inMyDay = task.myDay === todayKey();
   async function addStep(event) {
@@ -806,7 +862,7 @@ function DetailPane({
         <IconButton aria-label="Back to list" onClick={onClose}>
           <ChevronLeft />
         </IconButton>
-        <span>Task details</span>
+        <span>Task details <small>Changes save as you type</small></span>
         <IconButton aria-label="Close task details" onClick={onClose}>
           <Close />
         </IconButton>
@@ -819,6 +875,7 @@ function DetailPane({
           variant="standard"
           fullWidth
           multiline
+          inputProps={{ dir: "auto", "aria-label": "Task title" }}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => {
@@ -853,6 +910,7 @@ function DetailPane({
           <Add />
           <input
             value={stepTitle}
+            dir="auto"
             onChange={(e) => setStepTitle(e.target.value)}
             placeholder="Add step"
           />
@@ -922,6 +980,7 @@ function DetailPane({
           multiline
           minRows={5}
           placeholder="Add note"
+          inputProps={{ dir: "auto", "aria-label": "Task note" }}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onBlur={() => note !== task.note && onPatch(task.id, { note })}
@@ -1419,10 +1478,17 @@ function App() {
       ? "all"
       : view;
     const timestamp = nowISO();
+    const position = Math.min(
+      0,
+      ...activeTasks
+        .filter((task) => task.important === (view === "important"))
+        .map((task) => task.position ?? -Date.parse(task.createdAt)),
+    ) - 1;
     const task = {
       id: makeId(),
       listId,
       title,
+      position,
       done: false,
       myDay:
         view === "today"
@@ -1468,8 +1534,7 @@ function App() {
     const timestamp = nowISO();
     const steps =
       stateRef.current.tasks.find((task) => task.id === taskId)?.steps || [];
-    const position =
-      Math.max(0, ...steps.map((step) => step.position || 0)) + 1;
+    const position = Math.min(0, ...steps.map((step) => step.position ?? 0)) - 1;
     const step = {
       id: makeId(),
       taskId,
@@ -1486,7 +1551,7 @@ function App() {
           ? {
               ...task,
               updatedAt: timestamp,
-              steps: [...(task.steps || []), step],
+              steps: [step, ...(task.steps || [])],
             }
           : task,
       ),
@@ -1711,7 +1776,7 @@ function App() {
       setContextMenu(null);
     }
     history.pushState(
-      { ledger: true, view, layer: "delete-confirm", taskId: id },
+      { ledger: true, view, layer: "delete-confirm", taskId: id, fromTask: !!selectedId || fromMenu },
       "",
     );
     setDeleteConfirm(id);
@@ -1719,7 +1784,8 @@ function App() {
   function closeSelectedTask() {
     setSelectedId(null);
     setDeleteConfirm(null);
-    if (history.state?.layer === "delete-confirm") history.go(-2);
+    if (history.state?.layer === "delete-confirm")
+      history.go(history.state.fromTask ? -2 : -1);
     else if (history.state?.layer === "task") history.back();
     else history.replaceState({ ledger: true, view }, "", location.pathname);
     requestAnimationFrame(() => document.querySelector(".topbar h1")?.focus());
@@ -1795,7 +1861,7 @@ function App() {
         drag={drag}
         currentDay={currentDay}
         listName={
-          view !== task.listId
+          !state.lists.some((list) => list.id === view) && view !== task.listId
             ? state.lists.find((list) => list.id === task.listId)?.name
             : null
         }
@@ -1805,6 +1871,7 @@ function App() {
         onToggleImportant={(task) =>
           patchTask(task.id, { important: !task.important })
         }
+        onRequestDelete={confirmTaskDelete}
       />
     );
   }
@@ -1939,7 +2006,7 @@ function App() {
                 aria-label="Remove list background"
                 onClick={clearBackground}
               >
-                <Close />
+                <DeleteOutline />
               </IconButton>
             )}
           </div>
@@ -1955,6 +2022,14 @@ function App() {
               tasks={state.tasks}
             />
           )}
+          {mobileAddOpen && (
+            <button
+              type="button"
+              className="mobileAddBackdrop"
+              aria-label="Close task entry"
+              onClick={closeMobileAdd}
+            />
+          )}
           <form
             className={`quickAdd ${mobileAddOpen ? "mobileOpen" : ""}`}
             onSubmit={addTask}
@@ -1962,23 +2037,16 @@ function App() {
             <Add />
             <input
               ref={addTaskInput}
+              dir="auto"
               aria-label={`Add a task to ${title}`}
-              placeholder="Add a task"
+              placeholder={mobileAddOpen ? "Type a task, then press Enter" : "Add a task"}
+              enterKeyHint="done"
               value={addTitle}
               onChange={(e) => setAddTitle(e.target.value)}
             />
             <button type="submit" disabled={!addTitle.trim()}>
               Add
             </button>
-            {mobileAddOpen && (
-              <IconButton
-                className="closeCapture"
-                aria-label="Close task entry"
-                onClick={closeMobileAdd}
-              >
-                <Close />
-              </IconButton>
-            )}
           </form>
           <section className="taskList">
             {searchOpen && (
